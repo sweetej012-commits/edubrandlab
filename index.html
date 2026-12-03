@@ -10,8 +10,9 @@
 <meta name="apple-mobile-web-app-title" content="에듀브랜드랩">
 <title>에듀브랜드랩</title>
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
-<link rel="icon" href="./assets/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="./assets/apple-touch-icon-v2.png">
+<link rel="icon" href="./assets/favicon-v2-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="./assets/icon-v2-192.png" sizes="192x192" type="image/png">
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -19,7 +20,7 @@
 <!-- ── 잠금 화면 ───────────────────────────────────────────── -->
 <div class="lock" id="lock">
   <div class="lock-card">
-    <img class="lock-logo" src="./assets/icon-192.png" alt="" width="72" height="72">
+    <img class="lock-logo" src="./assets/icon-v2-192.png" alt="" width="72" height="72">
     <p class="eyebrow">EDU BRAND LAB</p>
     <h1>에듀브랜드랩</h1>
     <p class="lock-sub" id="lockSub">비밀번호 4자리를 입력하세요</p>
@@ -67,7 +68,7 @@
   <main class="views">
     <section class="view" id="view-schedule"></section>
     <section class="view" id="view-todo" hidden></section>
-    <section class="view" id="view-office" hidden></section>
+    <section class="view" id="view-settle" hidden></section>
   </main>
 
   <nav class="tabbar" aria-label="주요 화면">
@@ -79,9 +80,9 @@
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 7.5l1.8 1.8L9.5 5M4 16.5l1.8 1.8L9.5 14M13 7.5h7M13 16.5h7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span>할 일·메일</span>
     </button>
-    <button type="button" class="tab" data-tab="office">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 20V8.5L11 4l7 4.5V20H4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 20v-4.5h4.5V20M8 11h1.5M14 11h1.5M8 14h1.5M14 14h1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-      <span>AI 오피스</span>
+    <button type="button" class="tab" data-tab="settle">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 20V4M4 20h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8 20v-5M12 20v-9M16 20v-4M20 20v-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      <span>워크·메모</span>
     </button>
   </nav>
 </div>

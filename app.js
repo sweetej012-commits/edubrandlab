@@ -114,6 +114,65 @@
     return JSON.parse(new TextDecoder().decode(plain));
   }
 
+  /* ── 이 기기에 비밀번호 기억 ──────────────────────────
+   * 한 번 맞는 비밀번호를 넣으면 이 폰에만 저장해 두고, 다음에 앱을 열 때
+   * 비밀번호 화면 없이 바로 연다. 잠금 버튼을 누르면 저장값을 지운다. */
+  const PW_KEY = 'ebl.pw.v1';
+
+  function readSavedPw() {
+    try { return localStorage.getItem(PW_KEY) || ''; } catch (err) { return ''; }
+  }
+
+  function savePw(pw) {
+    try { localStorage.setItem(PW_KEY, pw); } catch (err) { /* 저장 못 해도 앱은 연다 */ }
+  }
+
+  function clearSavedPw() {
+    try { localStorage.removeItem(PW_KEY); } catch (err) { /* 무시 */ }
+  }
+
+  /* ── 빠른 메모 (이 폰에만 저장) ─────────────────────── */
+  const MEMO_KEY = 'ebl.memo.v1';
+
+  function readMemos() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(MEMO_KEY) || '[]');
+      return Array.isArray(arr) ? arr.filter((m) => m && typeof m.text === 'string') : [];
+    } catch (err) { return []; }
+  }
+
+  function writeMemos(list) {
+    try { localStorage.setItem(MEMO_KEY, JSON.stringify(list.slice(0, 200))); } catch (err) { /* 무시 */ }
+  }
+
+  function addMemo(text) {
+    const t = String(text == null ? '' : text).trim().slice(0, 200);
+    if (!t) return;
+    const list = readMemos();
+    list.unshift({
+      id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+      text: t,
+      done: false,
+      at: new Date().toISOString(),
+    });
+    writeMemos(list);
+    renderMemos();
+  }
+
+  function toggleMemo(id) {
+    const list = readMemos();
+    const hit = list.find((m) => m.id === id);
+    if (!hit) return;
+    hit.done = !hit.done;
+    writeMemos(list);
+    renderMemos();
+  }
+
+  function deleteMemo(id) {
+    writeMemos(readMemos().filter((m) => m.id !== id));
+    renderMemos();
+  }
+
   /* ── 잠금 화면 ──────────────────────────────────────── */
   const lockEl = $('#lock');
   const appEl = $('#app');
@@ -155,6 +214,7 @@
         const data = await decryptWith(buffer, env);
         state.pw = buffer;
         state.data = data;
+        savePw(buffer);
         openApp();
       } catch (err) {
         resetInput('비밀번호가 맞지 않습니다');
@@ -189,7 +249,8 @@
     window.scrollTo(0, 0);
   }
 
-  function lock() {
+  function lock(forget = true) {
+    if (forget) clearSavedPw();
     state.data = null;
     state.pw = '';
     buffer = '';
@@ -201,7 +262,37 @@
     window.scrollTo(0, 0);
   }
 
-  $('#lockBtn').addEventListener('click', lock);
+  $('#lockBtn').addEventListener('click', () => lock());
+
+  /* 저장된 비밀번호로 조용히 다시 열기 (10분 이상 앱을 떠났다 돌아왔을 때) */
+  async function reopenWithSaved() {
+    const saved = readSavedPw();
+    if (!saved) { lock(false); return; }
+    appEl.hidden = true;
+    lockEl.hidden = false;
+    lockEl.style.display = '';
+    $('#lockSub').textContent = '여는 중…';
+    try {
+      const env = state.env || (state.env = await loadEnvelope());
+      const data = await decryptWith(saved, env);
+      state.env = env;
+      state.pw = saved;
+      state.data = data;
+      buffer = '';
+      paintDots();
+      msgEl.textContent = '';
+      $('#lockSub').textContent = '비밀번호 4자리를 입력하세요';
+      openApp();
+    } catch (err) {
+      clearSavedPw();
+      state.data = null;
+      state.pw = '';
+      buffer = '';
+      paintDots();
+      $('#lockSub').textContent = '비밀번호 4자리를 입력하세요';
+      msgEl.textContent = '저장된 비밀번호로 열지 못했습니다. 다시 입력해 주세요';
+    }
+  }
 
   /* ── 렌더 ───────────────────────────────────────────── */
   const esc2 = (v) => esc(v);
@@ -211,7 +302,7 @@
     if (!d) return;
     renderSchedule(d);
     renderTodo(d);
-    renderOffice(d);
+    renderSettle(d);
     document.querySelectorAll('.tab').forEach((t) => {
       t.classList.toggle('is-active', t.dataset.tab === state.tab);
     });
@@ -395,68 +486,154 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
-  /* 화면 3: AI 오피스 */
-  function renderOffice(d) {
-    const c = counts(d);
-    const todayEvents = d.events.filter((e) => e.date === d.today);
-    const nextEvent = d.events.find((e) => e.date > d.today) || null;
-    const topTodos = d.todos.filter((t) => t.due).slice(0, 2);
-    const topMails = d.mails.filter((m) => m.major).slice(0, 1);
-    const gen = new Date(d.generatedAt);
-    const genText = `${gen.getMonth() + 1}월 ${gen.getDate()}일 ${pad(gen.getHours())}:${pad(gen.getMinutes())}`;
+  /* 화면 3: 워크 — 출강 정산 · 바로가기 · 메모 */
+  const won = (n) => (n == null ? '—' : `₩${Number(n).toLocaleString('ko-KR')}`);
+  const monthShort = (m) => `${Number(String(m).slice(5, 7))}월`;
+  const ST_CLASS = { '수업예정': 'plan', '서류제출': 'doc', '입금대기': 'wait', '입금완료': 'done' };
 
-    $('#view-office').innerHTML = `
+  const LINKS = [
+    { name: '오산대 포털', url: 'https://portal.osan.ac.kr', ico: '🎓' },
+    { name: '인천대 평생교육원', url: 'https://icpg.inu.ac.kr', ico: '🏫' },
+    { name: '숲나들e', url: 'https://www.foresttrip.go.kr', ico: '🌲' },
+    { name: '홈택스', url: 'https://www.hometax.go.kr', ico: '🧾' },
+    { name: '청약홈', url: 'https://www.applyhome.co.kr', ico: '🏠' },
+    { name: 'LH 청약플러스', url: 'https://apply.lh.or.kr', ico: '🔑' },
+    { name: '구글 드라이브', url: 'https://drive.google.com', ico: '📁' },
+    { name: '네이버 메일', url: 'https://mail.naver.com', ico: '✉️' },
+  ];
+
+  const EMPTY_MONTH = { count: 0, gross: 0, net: 0, tax: 0, paid: 0, waiting: 0, planned: 0, tbd: 0 };
+
+  function lectureCard(it) {
+    const dt = parseDay(it.date);
+    const dtext = `${dt.getMonth() + 1}.${pad(dt.getDate())}(${WEEK[dt.getDay()]})`;
+    const status = ST_CLASS[it.status] ? it.status : '수업예정';
+    const money = it.amount == null
+      ? '<b>금액 미정</b><span>강사료 확인 전</span>'
+      : `<b>${won(it.amount)}</b><span>실수령 ${won(it.net)}</span>`;
+    return `<article class="lecture">
+      <div class="lecture-top">
+        <span class="lecture-org">${esc(it.org)}</span>
+        <span class="pill ${ST_CLASS[status]}">${esc(status)}</span>
+      </div>
+      ${it.title ? `<div class="lecture-title">${esc(it.title)}</div>` : ''}
+      <div class="lecture-meta">${dtext}${it.sessions ? ` · ${esc(it.sessions)}` : ''} · ${it.taxRate ? `원천징수 ${it.taxRate}%` : '비과세'}</div>
+      <div class="lecture-money">${money}</div>
+    </article>`;
+  }
+
+  function renderSettle(d) {
+    const L = d.lectures || { items: [], months: [], taxFiling: null, basis: '' };
+    const items = L.items || [];
+    const months = L.months || [];
+    const nowMonth = d.today.slice(0, 7);
+    const cur = months.find((m) => m.month === nowMonth) || EMPTY_MONTH;
+    const unpaid = months.reduce((sum, m) => sum + (m.waiting || 0) + (m.planned || 0), 0);
+
+    const groups = [];
+    items.forEach((it) => {
+      let g = groups[groups.length - 1];
+      if (!g || g.month !== it.month) {
+        g = { month: it.month, list: [] };
+        groups.push(g);
+      }
+      g.list.push(it);
+    });
+
+    const tf = L.taxFiling;
+    let ddayHtml = '';
+    if (tf) {
+      const left = tf.daysLeft;
+      const tag = left === 0 ? 'D-DAY' : left > 0 ? `D-${left}` : `+${-left}`;
+      const [, mm, dd] = tf.next.split('-').map(Number);
+      ddayHtml = `
+        <div class="dday-banner">
+          <span class="dday-tag">${tag}</span>
+          <div class="dday-body">
+            <b>원천세 신고일</b>
+            <span>매월 ${tf.day}일 · ${mm}월 ${dd}일까지 신고·납부</span>
+          </div>
+        </div>`;
+    }
+
+    const monthRows = months.map((m) => `
+      <div class="month-row">
+        <div class="month-name">${monthShort(m.month)}<span>${m.count}건${m.tbd ? ` · 미정 ${m.tbd}` : ''}</span></div>
+        <div class="month-money"><b>${won(m.gross)}</b><span>실수령 ${won(m.net)}</span></div>
+      </div>`).join('');
+
+    $('#view-settle').innerHTML = `
       <div>
-        <p class="hero-date">AI 오피스</p>
-        <h1 class="hero-title">우리 사무실</h1>
-        <p class="hero-sub">1층 일정실 · 2층 소통실 · 3층 기획실이 오늘도 움직이고 있어요.</p>
+        <p class="hero-date">워크 · ${monthShort(nowMonth)}</p>
+        <h1 class="hero-title">이번 달 출강 ${cur.count}건</h1>
+        <p class="hero-sub">세전 ${won(cur.gross)} · 실수령 예상 ${won(cur.net)}${cur.tbd ? ` · 금액 미정 ${cur.tbd}건` : ''}</p>
       </div>
 
       <div class="stat-row">
-        <button class="stat" data-go="schedule"><b>${c.todayEvents}</b><span>오늘 일정</span></button>
-        <button class="stat" data-go="todo"><b>${c.openTodos}</b><span>남은 할 일</span></button>
-        <button class="stat" data-go="todo" data-seg="mail"><b>${c.majorMails}</b><span>확인 메일</span></button>
+        <div class="stat money"><b>${won(cur.gross)}</b><span>${monthShort(nowMonth)} 세전</span></div>
+        <div class="stat money"><b>${won(cur.net)}</b><span>실수령 예상</span></div>
+        <div class="stat money"><b>${won(unpaid)}</b><span>미수금(대기·예정)</span></div>
       </div>
 
-      <img class="office-art" src="./assets/office-3d.webp" alt="1층 일정실, 2층 소통실, 3층 기획실에서 일하는 연보라 마스코트들" loading="eager">
+      ${ddayHtml}
 
-      <div class="stack">
-        <button class="floor" data-go="schedule">
-          <span class="floor-ico">🗓️</span>
-          <span>
-            <span class="floor-name">1층 · 일정 리셉션</span>
-            <span class="floor-desc">${todayEvents.length ? esc2(todayEvents.map((e) => e.title).slice(0, 2).join(' · ')) : '오늘은 비어 있어요'}${nextEvent ? ` / 다음 ${fmtMD(nextEvent.date)} ${esc2(nextEvent.title)}` : ''}</span>
-          </span>
-          <span class="floor-num">${c.todayEvents}<small>건</small></span>
-        </button>
-
-        <button class="floor" data-go="todo" data-seg="mail">
-          <span class="floor-ico">💌</span>
-          <span>
-            <span class="floor-name">2층 · 소통실</span>
-            <span class="floor-desc">${topMails.length ? esc2(topMails[0].subject) : '새로 챙길 메일이 없어요'}</span>
-          </span>
-          <span class="floor-num">${c.majorMails}<small>건</small></span>
-        </button>
-
-        <button class="floor" data-go="todo">
-          <span class="floor-ico">📚</span>
-          <span>
-            <span class="floor-name">3층 · 기획실</span>
-            <span class="floor-desc">${topTodos.length ? esc2(topTodos.map((t) => t.title).join(' · ')) : '마감이 잡힌 일이 없어요'}</span>
-          </span>
-          <span class="floor-num">${c.openTodos}<small>건</small></span>
-        </button>
+      <div class="section-head"><h1>월별 요약</h1><span class="count">${L.basis ? `${L.basis} 기준` : ''}</span></div>
+      <div class="card month-table">
+        ${monthRows || '<div class="empty" style="border:0;background:none">출강 내역이 없습니다.</div>'}
       </div>
 
-      <p class="notice">마지막 갱신 <b>${genText}</b> · 위 숫자는 암호를 풀어 읽은 실제 데이터입니다.</p>
+      <div class="section-head"><h1>출강 내역</h1><span class="count">${items.length}건</span></div>
+      ${groups.length
+        ? groups.map((g) => `
+            <div class="day-group">
+              <div class="day-label">${monthShort(g.month)} · ${g.list.length}건</div>
+              ${g.list.map(lectureCard).join('')}
+            </div>`).join('')
+        : '<div class="empty">등록된 출강이 없습니다.</div>'}
+
+      <div class="section-head"><h1>자주 가는 사이트</h1><span class="count">새 탭으로 열려요</span></div>
+      <div class="link-grid">
+        ${LINKS.map((l) => `<a class="link-item" href="${l.url}" target="_blank" rel="noopener noreferrer">
+          <span class="link-ico">${l.ico}</span>
+          <span class="link-name">${esc(l.name)}</span>
+          <span class="link-go">↗</span>
+        </a>`).join('')}
+      </div>
+
+      <div class="section-head"><h1>빠른 메모</h1><span class="count" id="memoCount"></span></div>
+      <div class="memo-box">
+        <div class="memo-add">
+          <input id="memoInput" type="text" maxlength="200" placeholder="할 일이나 메모를 적어 두세요" autocomplete="off" enterkeyhint="done">
+          <button type="button" data-memo-add aria-label="메모 추가">＋</button>
+        </div>
+        <ul class="memo-list" id="memoList"></ul>
+      </div>
+
+      <p class="notice">마지막 갱신 <b>${(() => { const gen = new Date(d.generatedAt); return `${gen.getMonth() + 1}월 ${gen.getDate()}일 ${pad(gen.getHours())}:${pad(gen.getMinutes())}`; })()}</b> · 금액은 세전 기준, 실수령은 원천징수 추정치입니다.</p>
     `;
+    renderMemos();
+  }
+
+  function renderMemos() {
+    const listEl = $('#memoList');
+    if (!listEl) return;
+    const list = readMemos();
+    const doneCount = list.filter((m) => m.done).length;
+    const countEl = $('#memoCount');
+    if (countEl) countEl.textContent = list.length ? `${doneCount}/${list.length} 완료` : '';
+    listEl.innerHTML = list.length
+      ? list.map((m) => `<li class="memo-item${m.done ? ' is-done' : ''}">
+          <button type="button" class="memo-check" data-memo-toggle="${m.id}" aria-pressed="${m.done}" aria-label="완료 표시"><span></span></button>
+          <span class="memo-text">${esc(m.text)}</span>
+          <button type="button" class="memo-del" data-memo-del="${m.id}" aria-label="삭제">✕</button>
+        </li>`).join('')
+      : '<li class="memo-empty">아직 메모가 없어요. 적어 두면 이 폰에만 저장됩니다.</li>';
   }
 
   /* ── 상호작용 ───────────────────────────────────────── */
   function switchTab(tab) {
     state.tab = tab;
-    ['schedule', 'todo', 'office'].forEach((name) => {
+    ['schedule', 'todo', 'settle'].forEach((name) => {
       $(`#view-${name}`).hidden = name !== tab;
     });
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('is-active', t.dataset.tab === tab));
@@ -469,6 +646,17 @@
   });
 
   document.body.addEventListener('click', (e) => {
+    if (e.target.closest('[data-memo-add]')) {
+      const inp = $('#memoInput');
+      addMemo(inp ? inp.value : '');
+      if (inp) { inp.value = ''; inp.focus(); }
+      return;
+    }
+    const mToggle = e.target.closest('[data-memo-toggle]');
+    if (mToggle) { toggleMemo(mToggle.dataset.memoToggle); return; }
+    const mDel = e.target.closest('[data-memo-del]');
+    if (mDel) { deleteMemo(mDel.dataset.memoDel); return; }
+
     const go = e.target.closest('[data-go]');
     if (go) {
       switchTab(go.dataset.go);
@@ -510,6 +698,14 @@
     }
   });
 
+  document.body.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target && e.target.id === 'memoInput') {
+      e.preventDefault();
+      addMemo(e.target.value);
+      e.target.value = '';
+    }
+  });
+
   /* ── 새로 고침 & 자동 잠금 ──────────────────────────── */
   $('#refreshBtn').addEventListener('click', async () => {
     const btn = $('#refreshBtn');
@@ -531,7 +727,8 @@
     if (document.hidden) {
       state.hiddenAt = Date.now();
     } else if (state.hiddenAt && Date.now() - state.hiddenAt > 10 * 60 * 1000) {
-      lock();
+      state.hiddenAt = 0;
+      reopenWithSaved();
     }
   });
 
@@ -542,7 +739,41 @@
     });
   }
 
-  loadEnvelope().then((env) => { state.env = env; }).catch(() => {
-    msgEl.textContent = '데이터를 불러오지 못했습니다. 연결을 확인해 주세요.';
-  });
+  /* 앱을 열면: 저장된 비밀번호가 있으면 비밀번호 화면 없이 바로 연다 */
+  (async () => {
+    const saved = readSavedPw();
+    let env = null;
+    try {
+      env = await loadEnvelope();
+      state.env = env;
+    } catch (err) {
+      if (!saved) msgEl.textContent = '데이터를 불러오지 못했습니다. 연결을 확인해 주세요.';
+    }
+
+    if (!saved) return;
+
+    $('#lockSub').textContent = '여는 중…';
+    if (!env) {
+      // 오프라인 등으로 데이터를 못 받아온 경우: 저장값은 그대로 두고 잠금 화면에서 안내
+      $('#lockSub').textContent = '비밀번호 4자리를 입력하세요';
+      msgEl.textContent = '데이터를 불러오지 못했습니다. 연결을 확인해 주세요.';
+      return;
+    }
+
+    try {
+      const data = await decryptWith(saved, env);
+      state.pw = saved;
+      state.data = data;
+      buffer = '';
+      paintDots();
+      $('#lockSub').textContent = '비밀번호 4자리를 입력하세요';
+      msgEl.textContent = '';
+      openApp();
+    } catch (err) {
+      // 비밀번호가 바뀐 경우 등: 저장값을 지우고 잠금 화면으로
+      clearSavedPw();
+      $('#lockSub').textContent = '비밀번호 4자리를 입력하세요';
+      msgEl.textContent = '저장된 비밀번호가 맞지 않아 다시 입력해 주세요';
+    }
+  })();
 })();

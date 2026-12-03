@@ -1,15 +1,15 @@
 /* 에듀브랜드랩 서비스 워커 — 앱 껍데기는 캐시, 데이터는 네트워크 우선 */
-const CACHE = 'edubrandlab-v1';
+const CACHE = 'edubrandlab-v3';
 const SHELL = [
   './',
   './index.html',
   './styles.css',
   './app.js',
   './manifest.webmanifest',
-  './assets/icon-192.png',
-  './assets/icon-512.png',
-  './assets/apple-touch-icon.png',
-  './assets/office-3d.webp',
+  './assets/icon-v2-192.png',
+  './assets/icon-v2-512.png',
+  './assets/apple-touch-icon-v2.png',
+  './assets/favicon-v2-32.png',
 ];
 
 self.addEventListener('install', (event) => {
