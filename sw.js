@@ -1,5 +1,5 @@
 /* 에듀브랜드랩 서비스 워커 — 앱 껍데기는 캐시, 데이터는 네트워크 우선 */
-const CACHE = 'edubrandlab-v3';
+const CACHE = 'edubrandlab-v4';
 const SHELL = [
   './',
   './index.html',

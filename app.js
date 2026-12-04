@@ -47,6 +47,28 @@
     return `${d.getMonth() + 1}월 ${d.getDate()}일`;
   }
 
+  /* ── 기준일: 기기 날짜 vs 데이터 갱신일 ───────────────
+   * data.json 의 today 는 마지막 갱신일이라 자정이 지나면 어제로 남는다.
+   * 기기 날짜가 그보다 뒤면 기기 날짜를 기준일로 쓴다.
+   * (기기 시계가 뒤로 가 있어도 데이터 기준일보다 앞당기지는 않는다.) */
+  function localToday() {
+    const n = new Date();
+    return `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`;
+  }
+
+  function effectiveToday(d) {
+    const base = d && typeof d.today === 'string' ? d.today : '';
+    const dev = localToday();
+    return dev && dev > base ? dev : base;
+  }
+
+  /* 렌더링에 쓰는 사본: today 만 기기 날짜로 앞당긴다 */
+  function viewData(d) {
+    if (!d) return d;
+    const today = effectiveToday(d);
+    return today === d.today ? d : { ...d, today };
+  }
+
   function fmtDayLabel(s, today) {
     const d = parseDay(s);
     const diff = dayDiff(today, s);
@@ -298,8 +320,9 @@
   const esc2 = (v) => esc(v);
 
   function render() {
-    const d = state.data;
+    const d = viewData(state.data);
     if (!d) return;
+    state.renderedToday = d.today;
     renderSchedule(d);
     renderTodo(d);
     renderSettle(d);
@@ -486,6 +509,16 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
+  /* 매월 day일 신고일 중 오늘 이후 가장 가까운 날짜 */
+  function nextFilingDate(todayStr, day) {
+    const t = parseDay(todayStr);
+    if (Number.isNaN(t.getTime()) || !day) return '';
+    const target = t.getDate() <= day
+      ? new Date(t.getFullYear(), t.getMonth(), day)
+      : new Date(t.getFullYear(), t.getMonth() + 1, day);
+    return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}`;
+  }
+
   /* 화면 3: 워크 — 출강 정산 · 바로가기 · 메모 */
   const won = (n) => (n == null ? '—' : `₩${Number(n).toLocaleString('ko-KR')}`);
   const monthShort = (m) => `${Number(String(m).slice(5, 7))}월`;
@@ -543,9 +576,12 @@
     const tf = L.taxFiling;
     let ddayHtml = '';
     if (tf) {
-      const left = tf.daysLeft;
+      // 신고일은 매월 고정일이라, 수집 시점의 daysLeft 대신 기준일로 다시 센다
+      const filingDay = Number(tf.day) || 10;
+      const nextStr = nextFilingDate(d.today, filingDay) || tf.next;
+      const left = nextStr ? dayDiff(d.today, nextStr) : tf.daysLeft;
       const tag = left === 0 ? 'D-DAY' : left > 0 ? `D-${left}` : `+${-left}`;
-      const [, mm, dd] = tf.next.split('-').map(Number);
+      const [, mm, dd] = String(nextStr || tf.next).split('-').map(Number);
       ddayHtml = `
         <div class="dday-banner">
           <span class="dday-tag">${tag}</span>
@@ -663,7 +699,7 @@
       if (go.dataset.seg) {
         state.seg = go.dataset.seg;
         state.mailFilter = 'major';
-        renderTodo(state.data);
+        renderTodo(viewData(state.data));
       }
       return;
     }
@@ -675,25 +711,25 @@
     const seg = e.target.closest('#seg button');
     if (seg) {
       state.seg = seg.dataset.seg;
-      renderTodo(state.data);
+      renderTodo(viewData(state.data));
       return;
     }
     const chip = e.target.closest('#todoChips .chip');
     if (chip) {
       state.todoFilter = chip.dataset.filter;
-      renderTodo(state.data);
+      renderTodo(viewData(state.data));
       return;
     }
     const mchip = e.target.closest('#mailChips .chip');
     if (mchip) {
       state.mailFilter = mchip.dataset.mfilter;
       state.mailLimit = 20;
-      renderTodo(state.data);
+      renderTodo(viewData(state.data));
       return;
     }
     if (e.target.closest('#moreMail')) {
       state.mailLimit += 30;
-      renderTodo(state.data);
+      renderTodo(viewData(state.data));
       return;
     }
   });
@@ -726,11 +762,21 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       state.hiddenAt = Date.now();
-    } else if (state.hiddenAt && Date.now() - state.hiddenAt > 10 * 60 * 1000) {
+      return;
+    }
+    refreshIfDateChanged();
+    if (state.hiddenAt && Date.now() - state.hiddenAt > 10 * 60 * 1000) {
       state.hiddenAt = 0;
       reopenWithSaved();
     }
   });
+
+  /* 자정을 넘겨 앱을 켜 둔 경우에도 날짜 표기를 따라가게 한다 */
+  function refreshIfDateChanged() {
+    if (!state.data || appEl.hidden) return;
+    if (state.renderedToday !== effectiveToday(state.data)) render();
+  }
+  setInterval(refreshIfDateChanged, 60 * 1000);
 
   /* ── 시작 ───────────────────────────────────────────── */
   if ('serviceWorker' in navigator) {
