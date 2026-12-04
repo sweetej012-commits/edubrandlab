@@ -110,7 +110,9 @@
   /* ── 복호화 ─────────────────────────────────────────── */
   async function loadEnvelope(force = false) {
     const url = `./data.enc.json${force ? `?t=${Date.now()}` : ''}`;
-    const res = await fetch(url, { cache: force ? 'reload' : 'default' });
+    // 기본 로드도 HTTP 캐시(10분)를 그대로 쓰지 않고 서버에 새 것을 확인한다.
+    // 오프라인이면 서비스 워커가 캐시로 받쳐 준다.
+    const res = await fetch(url, { cache: force ? 'reload' : 'no-cache' });
     if (!res.ok) throw new Error('데이터를 불러오지 못했습니다');
     return res.json();
   }
