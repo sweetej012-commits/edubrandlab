@@ -780,8 +780,19 @@
 
   /* ── 시작 ───────────────────────────────────────────── */
   if ('serviceWorker' in navigator) {
+    // sw.js 는 HTTP 캐시(10분)를 건너뛰고 항상 새로 확인한다.
+    // 그래야 새 버전을 올렸을 때 폰이 예전 화면을 계속 보여 주지 않는다.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
+    });
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;
+      reloaded = true;
+      window.location.reload();
     });
   }
 
